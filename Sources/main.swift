@@ -182,6 +182,7 @@ final class DirectHIDTouchMonitor {
         var hasX = false
         var hasY = false
         var pendingDown = false
+        var pendingMove = false
         var pendingUp = false
     }
 
@@ -192,6 +193,7 @@ final class DirectHIDTouchMonitor {
 
     // Called with Cocoa screen point (origin = bottom-left)
     var onTouchDown: ((UInt, NSPoint) -> Void)?
+    var onTouchMove: ((UInt, NSPoint) -> Void)?
     var onTouchUp: ((UInt) -> Void)?
 
     init() {
@@ -278,6 +280,10 @@ final class DirectHIDTouchMonitor {
                 slot.maxX = hi
             }
             slot.hasX = true
+            if slot.tip && !slot.pendingDown && !slot.pendingUp {
+                slot.pendingMove = true
+                scheduleFlush()
+            }
         } else if isY {
             slot.y = Double(intVal)
             let lo = Double(IOHIDElementGetLogicalMin(elem))
@@ -287,6 +293,10 @@ final class DirectHIDTouchMonitor {
                 slot.maxY = hi
             }
             slot.hasY = true
+            if slot.tip && !slot.pendingDown && !slot.pendingUp {
+                slot.pendingMove = true
+                scheduleFlush()
+            }
         }
 
         slots[parentKey] = slot
@@ -308,6 +318,7 @@ final class DirectHIDTouchMonitor {
             guard var slot = slots[key] else { continue }
             if slot.pendingDown {
                 slot.pendingDown = false
+                slot.pendingMove = false
                 slots[key] = slot
                 if slot.hasX && slot.hasY {
                     let nx = max(0.0, min(1.0, (slot.x - slot.minX) / (slot.maxX - slot.minX)))
@@ -320,8 +331,21 @@ final class DirectHIDTouchMonitor {
                 }
             } else if slot.pendingUp {
                 slot.pendingUp = false
+                slot.pendingMove = false
                 slots[key] = slot
                 onTouchUp?(key)
+            } else if slot.pendingMove {
+                slot.pendingMove = false
+                slots[key] = slot
+                if slot.hasX && slot.hasY {
+                    let nx = max(0.0, min(1.0, (slot.x - slot.minX) / (slot.maxX - slot.minX)))
+                    let ny = max(0.0, min(1.0, (slot.y - slot.minY) / (slot.maxY - slot.minY)))
+                    let pt = NSPoint(
+                        x: screen.minX + nx * screen.width,
+                        y: screen.maxY - ny * screen.height
+                    )
+                    onTouchMove?(key, pt)
+                }
             }
         }
     }
@@ -332,6 +356,12 @@ final class DirectHIDTouchMonitor {
 final class DragHandleView: NSView {
     var onRightClick: ((NSEvent) -> Void)?
     private var didDrag = false
+    private var dragStartMouse: NSPoint = .zero
+    private var dragStartOrigin: NSPoint = .zero
+    private var isHIDDragging = false
+    private var hidStartPoint: NSPoint = .zero
+    private var hidStartOrigin: NSPoint = .zero
+    private var lastHIDDragEndTime: CFTimeInterval = 0
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
@@ -345,19 +375,55 @@ final class DragHandleView: NSView {
         }
     }
 
+    func hidDragBegin(at screenPoint: NSPoint) {
+        guard let win = window else { return }
+        isHIDDragging = true
+        hidStartPoint = screenPoint
+        hidStartOrigin = win.frame.origin
+    }
+
+    func hidDragMove(to screenPoint: NSPoint) {
+        guard isHIDDragging, let win = window else { return }
+        let origin = NSPoint(
+            x: hidStartOrigin.x + (screenPoint.x - hidStartPoint.x),
+            y: hidStartOrigin.y + (screenPoint.y - hidStartPoint.y)
+        )
+        win.setFrameOrigin(origin)
+    }
+
+    func hidDragEnd() {
+        guard isHIDDragging else { return }
+        isHIDDragging = false
+        lastHIDDragEndTime = CACurrentMediaTime()
+        if let origin = window?.frame.origin {
+            UserDefaults.standard.set(NSStringFromPoint(origin), forKey: "floatingPanelOrigin")
+        }
+    }
+
     override func mouseDown(with event: NSEvent) {
+        if isHIDDragging || (CACurrentMediaTime() - lastHIDDragEndTime < 0.45) {
+            return
+        }
         didDrag = false
         if event.modifierFlags.contains(.control) {
             onRightClick?(event)
+            return
+        }
+        if let win = window {
+            dragStartMouse = NSEvent.mouseLocation
+            dragStartOrigin = win.frame.origin
         }
     }
 
     override func mouseDragged(with event: NSEvent) {
+        if isHIDDragging { return }
         guard let win = window else { return }
         didDrag = true
-        var origin = win.frame.origin
-        origin.x += event.deltaX
-        origin.y -= event.deltaY
+        let current = NSEvent.mouseLocation
+        let origin = NSPoint(
+            x: dragStartOrigin.x + (current.x - dragStartMouse.x),
+            y: dragStartOrigin.y + (current.y - dragStartMouse.y)
+        )
         win.setFrameOrigin(origin)
     }
 
@@ -371,6 +437,8 @@ final class DragHandleView: NSView {
     override func rightMouseDown(with event: NSEvent) {
         onRightClick?(event)
     }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
 final class HoldButtonView: NSView {
@@ -661,6 +729,7 @@ final class PillBorderView: NSView {
 }
 
 final class FloatingPTTPanel: NSPanel {
+    let dragHandle = DragHandleView()
     let holdButton = HoldButtonView()
     let deleteButton: ActionButtonView
     let sendButton: ActionButtonView
@@ -734,9 +803,8 @@ final class FloatingPTTPanel: NSPanel {
         border.autoresizingMask = [.width, .height]
         root.addSubview(border)
 
-        let handle = DragHandleView()
-        handle.translatesAutoresizingMaskIntoConstraints = false
-        handle.onRightClick = { [weak self] event in self?.onRightClick?(event) }
+        dragHandle.translatesAutoresizingMaskIntoConstraints = false
+        dragHandle.onRightClick = { [weak self] event in self?.onRightClick?(event) }
         holdButton.translatesAutoresizingMaskIntoConstraints = false
         deleteButton.translatesAutoresizingMaskIntoConstraints = false
         sendButton.translatesAutoresizingMaskIntoConstraints = false
@@ -754,19 +822,19 @@ final class FloatingPTTPanel: NSPanel {
         )
         closeButton.translatesAutoresizingMaskIntoConstraints = false
 
-        root.addSubview(handle)
+        root.addSubview(dragHandle)
         root.addSubview(holdButton)
         root.addSubview(deleteButton)
         root.addSubview(sendButton)
         root.addSubview(closeButton)
 
         NSLayoutConstraint.activate([
-            handle.topAnchor.constraint(equalTo: root.topAnchor, constant: 10),
-            handle.centerXAnchor.constraint(equalTo: root.centerXAnchor),
-            handle.widthAnchor.constraint(equalToConstant: 36),
-            handle.heightAnchor.constraint(equalToConstant: 12),
+            dragHandle.topAnchor.constraint(equalTo: root.topAnchor, constant: 6),
+            dragHandle.centerXAnchor.constraint(equalTo: root.centerXAnchor),
+            dragHandle.widthAnchor.constraint(equalToConstant: 44),
+            dragHandle.heightAnchor.constraint(equalToConstant: 20),
 
-            holdButton.topAnchor.constraint(equalTo: handle.bottomAnchor, constant: 10),
+            holdButton.topAnchor.constraint(equalTo: dragHandle.bottomAnchor, constant: 6),
             holdButton.centerXAnchor.constraint(equalTo: root.centerXAnchor),
             holdButton.widthAnchor.constraint(equalToConstant: 38),
             holdButton.heightAnchor.constraint(equalToConstant: 38),
@@ -856,10 +924,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         hidMonitor = DirectHIDTouchMonitor()
         hidMonitor.onTouchDown = { [weak self] slot, pt in
             guard let self = self, self.floatingPanel.isVisible else { return }
-            let panelRect = self.floatingPanel.frame.insetBy(dx: -4, dy: -4)
+            let panelRect = self.floatingPanel.frame.insetBy(dx: -6, dy: -6)
             guard panelRect.contains(pt) else { return }
 
-            if self.floatingPanel.screenRect(for: self.floatingPanel.holdButton).insetBy(dx: -4, dy: -4).contains(pt) {
+            if self.floatingPanel.screenRect(for: self.floatingPanel.dragHandle).insetBy(dx: -6, dy: -6).contains(pt) {
+                self.hidSlotTarget[slot] = "drag"
+                self.floatingPanel.dragHandle.hidDragBegin(at: pt)
+            } else if self.floatingPanel.screenRect(for: self.floatingPanel.holdButton).insetBy(dx: -4, dy: -4).contains(pt) {
                 self.hidSlotTarget[slot] = "mic"
                 self.floatingPanel.holdButton.hidTouchDown()
             } else if self.floatingPanel.screenRect(for: self.floatingPanel.deleteButton).insetBy(dx: -4, dy: -4).contains(pt) {
@@ -870,9 +941,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.floatingPanel.sendButton.hidTouchDown()
             }
         }
+        hidMonitor.onTouchMove = { [weak self] slot, pt in
+            guard let self = self, self.hidSlotTarget[slot] == "drag" else { return }
+            self.floatingPanel.dragHandle.hidDragMove(to: pt)
+        }
         hidMonitor.onTouchUp = { [weak self] slot in
             guard let self = self, let target = self.hidSlotTarget.removeValue(forKey: slot) else { return }
             switch target {
+            case "drag": self.floatingPanel.dragHandle.hidDragEnd()
             case "mic": self.floatingPanel.holdButton.hidTouchUp()
             case "delete": self.floatingPanel.deleteButton.hidTouchUp()
             case "send": self.floatingPanel.sendButton.hidTouchUp()
