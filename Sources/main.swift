@@ -72,11 +72,13 @@ final class PTTController {
     private(set) var isHolding = false
     private(set) var isTrusted = AXIsProcessTrusted()
     private var safetyTimer: Timer?
+    private var releaseWatchdog: Timer?
     private let defaults = UserDefaults.standard
     private let targetKeyDefaults = "selectedHotkeyTarget"
 
     var onStateChanged: ((Bool) -> Void)?
     var onNeedsPermissionPoll: (() -> Void)?
+    var isPhysicallyHeldProvider: (() -> Bool)?
 
     var target: HotkeyTarget {
         get {
@@ -123,12 +125,24 @@ final class PTTController {
         safetyTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: false) { [weak self] _ in
             self?.release()
         }
+
+        // Watchdog (runs ONLY while holding; 0 wakeups when idle) to catch any dropped up/cancel event
+        releaseWatchdog?.invalidate()
+        releaseWatchdog = Timer.scheduledTimer(withTimeInterval: 0.35, repeats: true) { [weak self] _ in
+            guard let self = self, self.isHolding else { return }
+            let stillHeld = self.isPhysicallyHeldProvider?() ?? true
+            if !stillHeld && NSEvent.pressedMouseButtons == 0 {
+                self.release()
+            }
+        }
     }
 
     func release() {
         guard isHolding else { return }
         safetyTimer?.invalidate()
         safetyTimer = nil
+        releaseWatchdog?.invalidate()
+        releaseWatchdog = nil
         isHolding = false
         postFlagsChanged(isDown: false)
         onStateChanged?(false)
@@ -195,6 +209,9 @@ final class DirectHIDTouchMonitor {
     var onTouchDown: ((UInt, NSPoint) -> Void)?
     var onTouchMove: ((UInt, NSPoint) -> Void)?
     var onTouchUp: ((UInt) -> Void)?
+    var onAllFingersUp: (() -> Void)?
+
+    var activeFingerCount: Int { slots.values.filter { $0.tip }.count }
 
     init() {
         let mgr = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
@@ -334,6 +351,9 @@ final class DirectHIDTouchMonitor {
                 slot.pendingMove = false
                 slots[key] = slot
                 onTouchUp?(key)
+                if activeFingerCount == 0 {
+                    onAllFingersUp?()
+                }
             } else if slot.pendingMove {
                 slot.pendingMove = false
                 slots[key] = slot
@@ -504,6 +524,12 @@ final class HoldButtonView: NSView {
         CATransaction.commit()
     }
 
+    func forceReleaseState() {
+        isMousePressed = false
+        isTouchActive = false
+        lastTouchEndTime = CACurrentMediaTime()
+    }
+
     func hidTouchDown() {
         isTouchActive = true
         PTTController.shared.press()
@@ -649,6 +675,12 @@ final class ActionButtonView: NSView {
         repeatTimer?.invalidate()
         repeatTimer = nil
         setBackground(normalColor)
+    }
+
+    func forceReleaseState() {
+        isMousePressed = false
+        isTouchActive = false
+        lastTouchEndTime = CACurrentMediaTime()
     }
 
     func hidTouchDown() {
@@ -904,10 +936,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         PTTController.shared.onStateChanged = { [weak self] active in
             guard let self = self else { return }
+            if !active {
+                self.floatingPanel.holdButton.forceReleaseState()
+            }
             self.applyUIState(active: active, trusted: PTTController.shared.isTrusted)
         }
         PTTController.shared.onNeedsPermissionPoll = { [weak self] in
             self?.startTrustPollIfNeeded()
+        }
+        PTTController.shared.isPhysicallyHeldProvider = { [weak self] in
+            guard let self = self else { return false }
+            return self.hidMonitor.activeFingerCount > 0 || NSEvent.pressedMouseButtons != 0
+        }
+
+        // Release modifier immediately whenever the user switches apps (e.g. clicking Dock)
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            PTTController.shared.release()
         }
 
         floatingPanel.orderFrontRegardless()
@@ -925,7 +973,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         hidMonitor.onTouchDown = { [weak self] slot, pt in
             guard let self = self, self.floatingPanel.isVisible else { return }
             let panelRect = self.floatingPanel.frame.insetBy(dx: -6, dy: -6)
-            guard panelRect.contains(pt) else { return }
+            guard panelRect.contains(pt) else {
+                // Touching outside the pill (e.g. Dock or another window) immediately releases any held key
+                if PTTController.shared.isHolding {
+                    PTTController.shared.release()
+                }
+                return
+            }
 
             if self.floatingPanel.screenRect(for: self.floatingPanel.dragHandle).insetBy(dx: -6, dy: -6).contains(pt) {
                 self.hidSlotTarget[slot] = "drag"
@@ -953,6 +1007,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             case "delete": self.floatingPanel.deleteButton.hidTouchUp()
             case "send": self.floatingPanel.sendButton.hidTouchUp()
             default: break
+            }
+        }
+        hidMonitor.onAllFingersUp = { [weak self] in
+            guard let self = self else { return }
+            if PTTController.shared.isHolding && NSEvent.pressedMouseButtons == 0 {
+                self.hidSlotTarget.removeAll()
+                PTTController.shared.release()
             }
         }
     }
