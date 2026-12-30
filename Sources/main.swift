@@ -34,7 +34,7 @@ enum HotkeyTarget: Int, CaseIterable {
 // MARK: - Launch at Login Helper (LaunchAgent)
 
 enum LaunchAtLogin {
-    static let label = "com.touchvoice.app"
+    static let label = "com.touchdeck.app"
     static var plistURL: URL {
         FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/LaunchAgents/\(label).plist")
@@ -2425,7 +2425,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         menu.addItem(NSMenuItem.separator())
 
-        let quitItem = NSMenuItem(title: "退出 TouchVoice", action: #selector(quitApp), keyEquivalent: "q")
+        let quitItem = NSMenuItem(title: "退出 TouchDeck", action: #selector(quitApp), keyEquivalent: "q")
         quitItem.target = self
         menu.addItem(quitItem)
 

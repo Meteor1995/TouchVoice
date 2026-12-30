@@ -1,10 +1,10 @@
-# TouchVoice（触控语音）
+# TouchDeck（触控台）
 
-专为 **触控屏 Mac / 平板触控 macOS** 打造的极简悬浮语音输入工具。
+专为 **触控屏 Mac / 平板触控 macOS** 打造的悬浮控制面板 —— 集**底层 HID 零延迟按住说话、全局导航与大号半透明虚拟触摸板**于一体。
 
 配合 **微信输入法（Mac 版）** 或任意支持「按住修饰键语音输入」的输入法，让你在不连物理键盘的情况下，也能在触控屏上像按实体键盘一样**随手按住说话、长按删除、一键发送**。
 
-![TouchVoice 界面预览](assets/preview.png)
+![TouchDeck 界面预览](assets/preview.png)
 
 ---
 
@@ -14,7 +14,7 @@
 1. **没有实体键盘可长按**：微信输入法等工具的「按住说话」依赖实体键盘的 `Fn`、右 `Command` 等按键，不接键盘就很难随手触发；
 2. **传统触控按钮延迟高**：普通悬浮按钮只响应鼠标点击（`mouseDown`），而触控屏驱动在转成鼠标点击前会有 0.2–0.4 秒的手势等待，导致按下去总慢半拍。
 
-**TouchVoice** 通过一个始终置顶、**不抢焦点**的纯图标半透明毛玻璃悬浮面板解决这些问题，并在 `v1.1.0` 新增了**全局导航**与**大号半透明虚拟触摸板**：
+**TouchDeck** 通过一个始终置顶、**不抢焦点**的纯图标半透明毛玻璃悬浮面板解决这些问题，并在 `v1.1.0` 新增了**全局导航**与**大号半透明虚拟触摸板**：
 
 ### 悬浮控制条（纯图标分组设计，闲置 4 秒自动淡化）
 - **输入组**：
@@ -40,9 +40,9 @@
 
 如果你正在使用 **Antigravity、Claude Code、Cursor、Codex** 等支持终端命令的 AI 助手，不需要自己敲任何命令，直接把下面这段话复制发给 AI 即可：
 
-> 请帮我下载并安装这个开源工具：`https://github.com/Meteor1995/TouchVoice`
-> 1. 克隆仓库并运行 `./build.sh` 编译生成 `TouchVoice.app`；
-> 2. 把它安装到 `/Applications/TouchVoice.app` 并固定到我的 Dock 栏，启动它；
+> 请帮我下载并安装这个开源工具：`https://github.com/Meteor1995/TouchDeck`
+> 1. 克隆仓库并运行 `./build.sh` 编译生成 `TouchDeck.app`；
+> 2. 把它安装到 `/Applications/TouchDeck.app` 并固定到我的 Dock 栏，启动它；
 > 3. 顺便检查我本机微信输入法设置的「按住说话」快捷键是什么，告诉我是否需要在右键菜单里切换对应按键；
 > 4. 如果系统弹出辅助功能权限提示，引导我打开权限即可。
 
@@ -50,27 +50,27 @@
 
 ### 方式二：直接下载成品安装包（GitHub Releases）
 
-1. 前往本仓库右侧 **Releases** 页面下载 `TouchVoice-Universal.zip`（支持 Apple Silicon M 系列与 Intel Mac）；
-2. 解压后将 `TouchVoice.app` 拖进 **应用程序（Applications）** 文件夹；
+1. 前往本仓库右侧 **Releases** 页面下载 `TouchDeck-Universal.zip`（支持 Apple Silicon M 系列与 Intel Mac）；
+2. 解压后将 `TouchDeck.app` 拖进 **应用程序（Applications）** 文件夹；
 3. **首次打开绕过未公证拦截**（个人开源工具未购买付费苹果公证证书）：
    - 双击后若提示“无法验证开发者”或“已损坏”，可前往 **系统设置 → 隐私与安全性** 底部点击 **「仍要打开」**；
    - 或在终端执行一行命令后双击打开：
      ```bash
-     xattr -cr /Applications/TouchVoice.app
+     xattr -cr /Applications/TouchDeck.app
      ```
-4. 按提示在 **系统设置 → 隐私与安全性 → 辅助功能** 中允许 `TouchVoice` 控制你的 Mac，1 秒内橙色小锁会自动变为绿色麦克风。
+4. 按提示在 **系统设置 → 隐私与安全性 → 辅助功能** 中允许 `TouchDeck` 控制你的 Mac，1 秒内橙色小锁会自动变为绿色麦克风。
 
 ---
 
 ### 方式三：本地源码编译（需要 Xcode Command Line Tools）
 
 ```bash
-git clone https://github.com/Meteor1995/TouchVoice.git
-cd TouchVoice
+git clone https://github.com/Meteor1995/TouchDeck.git
+cd TouchDeck
 chmod +x build.sh
 ./build.sh
-cp -R build/TouchVoice.app /Applications/
-open -a /Applications/TouchVoice.app
+cp -R build/TouchDeck.app /Applications/
+open -a /Applications/TouchDeck.app
 ```
 
 ---
